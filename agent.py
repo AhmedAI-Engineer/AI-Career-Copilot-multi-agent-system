@@ -14,30 +14,44 @@ If it's a weak match -> it tells you what skills/projects to add instead.
 Before running:
 1. pip install -r requirements.txt
 2. Get a free key at https://console.groq.com/keys
-3. export GROQ_API_KEY="your-key-here"
-4. Put your resume PDF path in RESUME_PATH below (or pass as input)
-5. Run: python agent.py
+3. Copy .env.example to .env and set GROQ_API_KEY (or export GROQ_API_KEY="your-key-here")
+4. Run: python agent.py (optionally pass --resume path/to/resume.pdf)
 """
 
+import argparse
 import os
+import re
 from typing import TypedDict
 from dotenv import load_dotenv
 from pypdf import PdfReader
 from langchain_groq import ChatGroq
 from langgraph.graph import StateGraph, START, END
 
+BASE_DIR = os.path.dirname(os.path.abspath(__file__))
+DEFAULT_RESUME_PATH = os.path.join(BASE_DIR, "data", "Ahmed_Awan_CV.pdf")
+
 # Load .env from the SAME folder as this script, no matter where you run it from
-env_path = os.path.join(os.path.dirname(os.path.abspath(__file__)), ".env")
+env_path = os.path.join(BASE_DIR, ".env")
 load_dotenv(dotenv_path=env_path)
 
-if not os.environ.get("GROQ_API_KEY"):
-    print(f"Could not find GROQ_API_KEY. Looked for .env at: {env_path}")
-    print("Check that the file exists there and contains a line like:")
-    print("GROQ_API_KEY=gsk_xxxxxxxx")
 
-RESUME_PATH = "data/Ahmed_Awan_CV.pdf"
+def get_llm() -> ChatGroq:
+    if not os.environ.get("GROQ_API_KEY"):
+        raise RuntimeError(
+            f"GROQ_API_KEY is not set. Checked environment and .env at: {env_path}\n"
+            "Get a free key at https://console.groq.com/keys, copy .env.example to .env, "
+            "and set GROQ_API_KEY=your_api_key_here."
+        )
+    return ChatGroq(model="llama-3.3-70b-versatile", temperature=0.3)
 
-llm = ChatGroq(model="llama-3.3-70b-versatile", temperature=0.3)
+
+def invoke_llm(prompt: str) -> str:
+    llm = get_llm()
+    try:
+        response = llm.invoke(prompt)
+    except Exception as exc:
+        raise RuntimeError(f"LLM invocation failed: {exc}") from exc
+    return response.content
 
 
 # 1. STATE: the shared "clipboard" every agent reads from and writes to
@@ -52,8 +66,16 @@ class AgentState(TypedDict):
 
 # 2. HELPER: extract raw text from the resume PDF
 def load_resume_text(pdf_path: str) -> str:
-    reader = PdfReader(pdf_path)
-    return "\n".join(page.extract_text() or "" for page in reader.pages)
+    if not os.path.exists(pdf_path):
+        raise FileNotFoundError(f"Resume PDF not found at: {pdf_path}")
+    try:
+        reader = PdfReader(pdf_path)
+        text = "\n".join(page.extract_text() or "" for page in reader.pages).strip()
+    except Exception as exc:
+        raise RuntimeError(f"Failed to read PDF '{pdf_path}': {exc}") from exc
+    if not text:
+        raise ValueError(f"No extractable text found in resume PDF: {pdf_path}")
+    return text
 
 
 # 3. NODE 1: Resume Analyzer agent
@@ -66,8 +88,8 @@ def resume_analyzer(state: AgentState) -> dict:
 Resume:
 {state['resume_text']}
 """
-    result = llm.invoke(prompt)
-    return {"resume_summary": result.content}
+    content = invoke_llm(prompt)
+    return {"resume_summary": content}
 
 
 # 4. NODE 2: Job Matcher agent
@@ -85,15 +107,15 @@ Respond in exactly this format:
 SCORE: <a number from 0 to 100 representing how strong the match is>
 ANALYSIS: <2-3 sentences on matching strengths and 2-3 sentences on gaps>
 """
-    result = llm.invoke(prompt).content
+    result = invoke_llm(prompt)
 
-    # simple parsing - find the SCORE line
+    # Parse the SCORE line safely using regex and clamp to 0..100
     score = 50
     for line in result.splitlines():
         if line.strip().upper().startswith("SCORE"):
-            digits = "".join(ch for ch in line if ch.isdigit())
-            if digits:
-                score = int(digits[:3])
+            match = re.search(r"\b(100|[1-9]?\d)\b", line)
+            if match:
+                score = max(0, min(100, int(match.group(1))))
             break
 
     return {"match_score": score, "match_analysis": result}
@@ -121,8 +143,8 @@ Resume summary:
 Job description:
 {state['job_description']}
 """
-    result = llm.invoke(prompt)
-    return {"final_output": result.content}
+    content = invoke_llm(prompt)
+    return {"final_output": content}
 
 
 # 6b. NODE 3b: Skill Gap Advisor agent (only runs if match is weak)
@@ -135,8 +157,8 @@ a strong match for this job.
 Gap analysis:
 {state['match_analysis']}
 """
-    result = llm.invoke(prompt)
-    return {"final_output": result.content}
+    content = invoke_llm(prompt)
+    return {"final_output": content}
 
 
 # 7. BUILD THE GRAPH
@@ -167,29 +189,70 @@ def build_graph():
     return graph.compile()
 
 
-def main():
-    if not os.environ.get("GROQ_API_KEY"):
-        print("Warning: GROQ_API_KEY is not set. Get a free key at")
-        print("https://console.groq.com/keys, then run:")
-        print('  export GROQ_API_KEY="your-key-here"')
-        return
+def parse_args() -> argparse.Namespace:
+    parser = argparse.ArgumentParser(
+        description="AI Career Copilot - LangGraph Multi-Agent Resume Matcher"
+    )
+    parser.add_argument(
+        "--resume",
+        default=DEFAULT_RESUME_PATH,
+        help=f"Path to resume PDF (default: {DEFAULT_RESUME_PATH})",
+    )
+    return parser.parse_args()
 
-    print("Paste the job description, then press Enter twice when done:")
+
+def read_job_description() -> str:
+    print("Paste the job description (multi-paragraph supported).")
+    print("Type 'END' on its own line (or press Ctrl+D / Ctrl+Z then Enter) when done:")
     lines = []
     while True:
-        line = input()
-        if line == "":
+        try:
+            line = input()
+        except EOFError:
+            break
+        if line.strip() == "END":
             break
         lines.append(line)
-    job_description = "\n".join(lines)
+    return "\n".join(lines).strip()
 
-    resume_text = load_resume_text(RESUME_PATH)
+
+def main():
+    args = parse_args()
+
+    if not os.environ.get("GROQ_API_KEY"):
+        print(f"GROQ_API_KEY is not set. Checked environment and .env at: {env_path}")
+        print("Setup instructions:")
+        print("  1. Get a free API key at https://console.groq.com/keys")
+        print("  2. Copy .env.example to .env and add: GROQ_API_KEY=your_api_key_here")
+        print('     (or run: export GROQ_API_KEY="your-key-here")')
+        return
+
+    if not os.path.exists(args.resume):
+        print(f"Error: Resume PDF not found at: {args.resume}")
+        print("Pass a valid path with --resume path/to/resume.pdf")
+        return
+
+    try:
+        resume_text = load_resume_text(args.resume)
+    except Exception as exc:
+        print(f"Error loading resume: {exc}")
+        return
+
+    job_description = read_job_description()
+    if not job_description:
+        print("Error: Job description cannot be empty.")
+        return
+
     app = build_graph()
 
-    result = app.invoke({
-        "resume_text": resume_text,
-        "job_description": job_description,
-    })
+    try:
+        result = app.invoke({
+            "resume_text": resume_text,
+            "job_description": job_description,
+        })
+    except Exception as exc:
+        print(f"Error running agent pipeline: {exc}")
+        return
 
     print("\n===== FINAL OUTPUT =====\n")
     print(result["final_output"])
