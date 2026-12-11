@@ -8,19 +8,19 @@ A stateful **LangGraph** multi-agent pipeline that parses a candidate's PDF resu
 
 ```text
 START
-  │
-  ▼
-resume_analyzer      ──► Extracts top technical skills & strongest projects from PDF resume
-  │
-  ▼
-job_matcher          ──► Compares resume summary vs. job description; outputs SCORE (0–100) + ANALYSIS
-  │
-  ▼
-route_after_match    ──► Conditional LangGraph edge based on match_score
-  ├── score >= 60 ───► cover_letter_writer  ──► Drafts a tailored 150–200 word cover letter
-  └── score < 60  ───► skill_gap_advisor    ──► Generates 3 actionable skill/project recommendations
-  │
-  ▼
+│
+▼
+resume_analyzer ──► Extracts top technical skills & strongest projects from PDF resume
+│
+▼
+job_matcher ──► Compares resume summary vs. job description; outputs SCORE (0–100) + ANALYSIS
+│
+▼
+route_after_match ──► Conditional LangGraph edge based on match_score
+├── score >= 60 ───► cover_letter_writer ──► Drafts a tailored 150–200 word cover letter
+└── score < 60 ───► skill_gap_advisor ──► Generates 3 actionable skill/project recommendations
+│
+▼
 END
 ```
 
@@ -44,10 +44,10 @@ END
 
 ```text
 AI-Career-Copilot-multi-agent-system/
-├── agent.py              # LangGraph state graph, agent nodes, conditional router & CLI entrypoint
-├── requirements.txt      # Project dependencies (langgraph, langchain, langchain-groq, pypdf)
-├── data/                 # Resume PDF directory (includes sample CV PDF)
-├── .env                  # Environment configuration file for GROQ_API_KEY
+├── agent.py            # LangGraph state graph, agent nodes, conditional router & CLI entrypoint
+├── requirements.txt    # Project dependencies (python-dotenv, langgraph, langchain, langchain-groq, pypdf)
+├── data/               # Resume PDF directory (includes sample CV PDF)
+├── .env.example        # Environment variable template for GROQ_API_KEY
 └── .gitignore
 ```
 
@@ -56,26 +56,33 @@ AI-Career-Copilot-multi-agent-system/
 ## Setup & Usage
 
 1. **Clone the repository**
-   ```bash
-   git clone https://github.com/AhmedAI-Engineer/AI-Career-Copilot-multi-agent-system.git
-   cd AI-Career-Copilot-multi-agent-system
-   ```
+```bash
+git clone https://github.com/AhmedAI-Engineer/AI-Career-Copilot-multi-agent-system.git
+cd AI-Career-Copilot-multi-agent-system
+```
 
 2. **Install dependencies**
-   ```bash
-   pip install -r requirements.txt
-   pip install python-dotenv
-   ```
+```bash
+pip install -r requirements.txt
+```
 
 3. **Configure your Groq API key**
-   Create or update `.env` in the project root (or export the variable in your shell):
-   ```env
-   GROQ_API_KEY=your_groq_api_key_here
-   ```
+Copy `.env.example` to `.env` in the project root and replace the placeholder with your API key from [Groq Console](https://console.groq.com/keys) (or export `GROQ_API_KEY` in your shell):
+```bash
+cp .env.example .env
+# Edit .env and set:
+# GROQ_API_KEY=your_api_key_here
+```
 
-4. **Verify resume path & run**
-   Ensure `RESUME_PATH` in `agent.py` points to your PDF resume (stored under `data/`), then start the CLI workflow:
-   ```bash
-   python agent.py
-   ```
-   Paste a job description into the terminal when prompted and press `Enter` on an empty line to execute the graph.
+4. **Run the copilot**
+By default, `agent.py` uses `data/Ahmed_Awan_CV.pdf`:
+```bash
+python agent.py
+```
+To evaluate a different PDF resume, pass the `--resume` flag:
+```bash
+python agent.py --resume path/to/your_resume.pdf
+```
+
+5. **Provide a multi-paragraph job description**
+Paste the full job description (blank lines between paragraphs are supported). When finished, type `END` on a new line and press `Enter` (or send EOF with `Ctrl+D` on macOS/Linux or `Ctrl+Z` then `Enter` on Windows) to run the multi-agent workflow.
