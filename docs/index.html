@@ -1,0 +1,1019 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>AI Career Copilot — LangGraph Multi-Agent Resume & Job Matcher</title>
+  <meta name="description" content="Stateful LangGraph multi-agent system that parses PDF resumes, scores job-description fit (0–100), and routes to Cover Letter Writer or Skill-Gap Advisor." />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:wght@400;500;600&family=Space+Grotesk:wght@600;700&display=swap" rel="stylesheet" />
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js" crossorigin="anonymous" defer></script>
+  <style>
+    :root {
+      --bg: #070b14;
+      --bg-card: rgba(15, 23, 42, 0.78);
+      --bg-soft: rgba(30, 41, 59, 0.55);
+      --border: rgba(148, 163, 184, 0.16);
+      --border-strong: rgba(99, 102, 241, 0.45);
+      --text: #f1f5f9;
+      --muted: #94a3b8;
+      --accent: #6366f1;
+      --accent-2: #22d3ee;
+      --green: #10b981;
+      --amber: #f59e0b;
+      --rose: #f43f5e;
+      --radius: 16px;
+    }
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    html { scroll-behavior: smooth; }
+    body {
+      font-family: 'Inter', system-ui, -apple-system, sans-serif;
+      background:
+        radial-gradient(ellipse 80% 50% at 20% -10%, rgba(99, 102, 241, 0.22), transparent 60%),
+        radial-gradient(ellipse 60% 45% at 85% 10%, rgba(34, 211, 238, 0.15), transparent 55%),
+        var(--bg);
+      color: var(--text);
+      min-height: 100vh;
+      line-height: 1.6;
+    }
+    a { color: inherit; text-decoration: none; }
+    code, pre { font-family: 'JetBrains Mono', monospace; }
+
+    .container { max-width: 1180px; margin: 0 auto; padding: 0 20px; }
+
+    /* Top Bar */
+    header {
+      position: sticky; top: 0; z-index: 40;
+      backdrop-filter: blur(16px);
+      background: rgba(7, 11, 20, 0.82);
+      border-bottom: 1px solid var(--border);
+    }
+    .nav-inner {
+      display: flex; align-items: center; justify-content: space-between;
+      gap: 14px; padding: 14px 0; flex-wrap: wrap;
+    }
+    .brand {
+      display: flex; align-items: center; gap: 10px;
+      font-family: 'Space Grotesk', sans-serif; font-weight: 700; font-size: 1.08rem;
+    }
+    .brand-icon {
+      width: 34px; height: 34px; border-radius: 10px;
+      background: linear-gradient(135deg, var(--accent), var(--accent-2));
+      display: grid; place-items: center; font-size: 1.05rem;
+      box-shadow: 0 0 20px rgba(99, 102, 241, 0.35);
+    }
+    .nav-right { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+    .status-pill {
+      display: inline-flex; align-items: center; gap: 7px;
+      padding: 6px 12px; border-radius: 999px; font-size: 0.78rem; font-weight: 600;
+      background: rgba(16, 185, 129, 0.14); border: 1px solid rgba(16, 185, 129, 0.35);
+      color: #6ee7b7;
+    }
+    .status-pill .dot {
+      width: 8px; height: 8px; border-radius: 50%; background: var(--green);
+      box-shadow: 0 0 8px var(--green);
+    }
+    .btn {
+      display: inline-flex; align-items: center; justify-content: center; gap: 7px;
+      padding: 9px 15px; border-radius: 10px; font-size: 0.86rem; font-weight: 600;
+      border: 1px solid var(--border); background: var(--bg-soft); color: var(--text);
+      cursor: pointer; transition: all 0.18s ease;
+    }
+    .btn:hover { border-color: var(--border-strong); transform: translateY(-1px); }
+    .btn:disabled { opacity: 0.55; cursor: not-allowed; transform: none; }
+    .btn-primary {
+      background: linear-gradient(135deg, var(--accent), #4f46e5);
+      border-color: transparent; color: #fff;
+      box-shadow: 0 8px 24px rgba(99, 102, 241, 0.32);
+    }
+    .btn-primary:hover { filter: brightness(1.08); }
+    .btn-sm { padding: 6px 11px; font-size: 0.78rem; border-radius: 8px; }
+
+    /* Hero */
+    .hero { padding: 40px 0 24px; text-align: center; }
+    .hero-badge {
+      display: inline-flex; align-items: center; gap: 8px;
+      padding: 6px 14px; border-radius: 999px; font-size: 0.78rem; font-weight: 600;
+      background: rgba(99, 102, 241, 0.14); border: 1px solid rgba(99, 102, 241, 0.35);
+      color: #c7d2fe; margin-bottom: 14px;
+    }
+    h1 {
+      font-family: 'Space Grotesk', sans-serif;
+      font-size: clamp(2rem, 4.4vw, 3.15rem);
+      line-height: 1.12; letter-spacing: -0.02em; margin-bottom: 12px;
+    }
+    .grad-text {
+      background: linear-gradient(90deg, #818cf8, #22d3ee);
+      -webkit-background-clip: text; -webkit-text-fill-color: transparent;
+    }
+    .hero p {
+      max-width: 720px; margin: 0 auto; color: var(--muted); font-size: 1rem;
+    }
+
+    /* Config Drawer */
+    .drawer {
+      margin: 0 auto 22px; background: var(--bg-card); border: 1px solid var(--border);
+      border-radius: var(--radius); padding: 18px 20px; display: none;
+    }
+    .drawer.open { display: block; }
+    .drawer-grid {
+      display: grid; grid-template-columns: 1fr 1fr; gap: 16px; margin-top: 12px;
+    }
+    .field-label {
+      display: block; font-size: 0.76rem; font-weight: 600; color: var(--muted);
+      text-transform: uppercase; letter-spacing: 0.05em; margin-bottom: 6px;
+    }
+    input[type="text"], input[type="password"], input[type="url"], textarea {
+      width: 100%; background: rgba(7, 11, 20, 0.85); color: var(--text);
+      border: 1px solid var(--border); border-radius: 10px; padding: 10px 12px;
+      font-family: inherit; font-size: 0.9rem; outline: none; transition: border-color 0.18s;
+    }
+    input:focus, textarea:focus { border-color: var(--accent-2); }
+
+    /* LangGraph Pipeline Strip */
+    .graph-card {
+      background: var(--bg-card); border: 1px solid var(--border);
+      border-radius: var(--radius); padding: 18px 20px; margin-bottom: 22px;
+    }
+    .graph-header {
+      display: flex; align-items: center; justify-content: space-between;
+      gap: 12px; flex-wrap: wrap; margin-bottom: 14px;
+    }
+    .graph-title { font-size: 0.84rem; font-weight: 700; text-transform: uppercase; letter-spacing: 0.06em; color: #a5b4fc; }
+    .graph-nodes {
+      display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 10px;
+    }
+    .node-box {
+      background: var(--bg-soft); border: 1px solid var(--border); border-radius: 12px;
+      padding: 12px; transition: all 0.25s ease; position: relative;
+    }
+    .node-box.active {
+      border-color: var(--accent-2); background: rgba(34, 211, 238, 0.12);
+      box-shadow: 0 0 20px rgba(34, 211, 238, 0.18);
+    }
+    .node-box.done {
+      border-color: rgba(16, 185, 129, 0.55); background: rgba(16, 185, 129, 0.11);
+    }
+    .node-box.skipped { opacity: 0.42; }
+    .node-tag { font-family: 'JetBrains Mono', monospace; font-size: 0.72rem; color: var(--accent-2); margin-bottom: 4px; }
+    .node-name { font-size: 0.86rem; font-weight: 700; margin-bottom: 2px; }
+    .node-desc { font-size: 0.76rem; color: var(--muted); }
+
+    /* Main Workspace Grid */
+    .workspace {
+      display: grid; grid-template-columns: 1fr 1fr; gap: 20px; margin-bottom: 24px;
+    }
+    .card {
+      background: var(--bg-card); border: 1px solid var(--border);
+      border-radius: var(--radius); padding: 20px;
+    }
+    .card-head {
+      display: flex; align-items: center; justify-content: space-between;
+      gap: 10px; flex-wrap: wrap; margin-bottom: 12px;
+    }
+    .card-title { font-size: 1rem; font-weight: 700; display: flex; align-items: center; gap: 8px; }
+
+    .dropzone {
+      border: 1.5px dashed rgba(99, 102, 241, 0.45); border-radius: 12px;
+      padding: 16px; text-align: center; cursor: pointer;
+      background: rgba(99, 102, 241, 0.06); margin-bottom: 12px; transition: all 0.2s;
+    }
+    .dropzone:hover, .dropzone.drag {
+      border-color: var(--accent-2); background: rgba(34, 211, 238, 0.08);
+    }
+    .dropzone-sub { font-size: 0.8rem; color: var(--muted); margin-top: 4px; }
+
+    .samples-bar {
+      display: flex; align-items: center; justify-content: space-between;
+      gap: 10px; flex-wrap: wrap; margin-bottom: 18px;
+      padding: 14px 18px; background: var(--bg-card);
+      border: 1px solid var(--border); border-radius: var(--radius);
+    }
+    .samples-left { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+
+    /* Results */
+    .results-grid {
+      display: grid; grid-template-columns: 320px 1fr; gap: 20px; margin-bottom: 36px;
+    }
+    .score-box {
+      display: flex; flex-direction: column; align-items: center; justify-content: center;
+      text-align: center; padding: 26px 20px;
+    }
+    .score-ring {
+      width: 146px; height: 146px; border-radius: 50%;
+      display: grid; place-items: center;
+      background: conic-gradient(var(--ring-color, var(--accent)) calc(var(--score, 0) * 1%), rgba(148, 163, 184, 0.14) 0);
+      margin-bottom: 14px; position: relative;
+    }
+    .score-ring::before {
+      content: ''; position: absolute; inset: 12px; border-radius: 50%; background: #0b1120;
+    }
+    .score-val {
+      position: relative; z-index: 1;
+      font-family: 'Space Grotesk', sans-serif; font-size: 2.3rem; font-weight: 700;
+    }
+    .route-badge {
+      display: inline-flex; align-items: center; gap: 6px;
+      padding: 6px 12px; border-radius: 999px; font-size: 0.78rem; font-weight: 700;
+      margin-top: 6px;
+    }
+    .route-cover { background: rgba(16, 185, 129, 0.16); color: #6ee7b7; border: 1px solid rgba(16, 185, 129, 0.35); }
+    .route-gap { background: rgba(245, 158, 11, 0.16); color: #fcd34d; border: 1px solid rgba(245, 158, 11, 0.35); }
+
+    .output-tabs { display: flex; gap: 8px; flex-wrap: wrap; margin-bottom: 14px; }
+    .tab-btn {
+      padding: 7px 13px; border-radius: 9px; font-size: 0.82rem; font-weight: 600;
+      background: var(--bg-soft); border: 1px solid var(--border); color: var(--muted); cursor: pointer;
+    }
+    .tab-btn.active { background: rgba(99, 102, 241, 0.22); border-color: var(--accent); color: #fff; }
+    .output-body {
+      background: rgba(7, 11, 20, 0.75); border: 1px solid var(--border);
+      border-radius: 12px; padding: 18px; min-height: 220px;
+      white-space: pre-wrap; font-size: 0.93rem; line-height: 1.7; color: #e2e8f0;
+    }
+
+    .chips { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 10px; }
+    .chip {
+      font-family: 'JetBrains Mono', monospace; font-size: 0.74rem;
+      padding: 4px 9px; border-radius: 999px;
+      background: rgba(99, 102, 241, 0.14); border: 1px solid rgba(99, 102, 241, 0.3); color: #c7d2fe;
+    }
+    .chip.match { background: rgba(16, 185, 129, 0.14); border-color: rgba(16, 185, 129, 0.32); color: #6ee7b7; }
+    .chip.miss { background: rgba(244, 63, 94, 0.14); border-color: rgba(244, 63, 94, 0.32); color: #fda4af; }
+
+    .error-banner {
+      display: none; margin-bottom: 18px; padding: 12px 16px; border-radius: 12px;
+      background: rgba(244, 63, 94, 0.14); border: 1px solid rgba(244, 63, 94, 0.38); color: #fecdd3;
+      font-size: 0.88rem;
+    }
+    .error-banner.show { display: block; }
+
+    footer {
+      border-top: 1px solid var(--border); padding: 24px 0 36px;
+      text-align: center; color: var(--muted); font-size: 0.84rem;
+    }
+    .footer-links { display: flex; justify-content: center; gap: 18px; flex-wrap: wrap; margin-top: 8px; }
+    .footer-links a:hover { color: var(--accent-2); }
+
+    @media (max-width: 960px) {
+      .graph-nodes { grid-template-columns: repeat(2, 1fr); }
+      .workspace, .results-grid, .drawer-grid { grid-template-columns: 1fr; }
+    }
+    @media (max-width: 540px) {
+      .graph-nodes { grid-template-columns: 1fr; }
+    }
+  </style>
+</head>
+<body>
+  <header>
+    <div class="container nav-inner">
+      <a href="#top" class="brand">
+        <span class="brand-icon">🧭</span>
+        <span>AI Career Copilot</span>
+      </a>
+      <div class="nav-right">
+        <div class="status-pill" id="modePill">
+          <span class="dot"></span>
+          <span id="modeText">Instant Multi-Agent Engine Ready</span>
+        </div>
+        <button type="button" class="btn btn-sm" id="toggleConfigBtn">⚙ Groq Key / FastAPI</button>
+        <a class="btn btn-sm" href="https://github.com/AhmedAI-Engineer/AI-Career-Copilot-multi-agent-system" target="_blank" rel="noopener">GitHub Repo</a>
+      </div>
+    </div>
+  </header>
+
+  <main class="container" id="top">
+    <section class="hero">
+      <div class="hero-badge">LangGraph StateGraph · Conditional Multi-Agent Routing · Llama 3.3 70B</div>
+      <h1>Match Any Resume to Any Job with <span class="grad-text">Agentic AI</span></h1>
+      <p>
+        Upload a PDF resume (or paste text), enter any target job description, and run the 4-node stateful workflow:
+        <strong>Resume Analyzer → Job Matcher (0–100) → Cover Letter Writer</strong> or <strong>Skill-Gap Advisor</strong>.
+        Works immediately in-browser with zero setup, or connect your free Groq API key for live Llama 3.3 70B generation.
+      </p>
+    </section>
+
+    <!-- Optional Groq / FastAPI Drawer -->
+    <section class="drawer" id="configDrawer">
+      <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;">
+        <strong>Optional: Connect Live Groq Llama 3.3 70B or Local FastAPI Server</strong>
+        <span style="font-size:0.8rem;color:var(--muted);">Stored only in your browser session. Leave blank to use the built-in instant engine.</span>
+      </div>
+      <div class="drawer-grid">
+        <div>
+          <label class="field-label" for="groqKeyInput">Groq API Key (Free at console.groq.com/keys)</label>
+          <input type="password" id="groqKeyInput" placeholder="gsk_... (runs Llama 3.3 70B directly in browser)" />
+        </div>
+        <div>
+          <label class="field-label" for="fastapiUrlInput">Optional FastAPI Backend URL (backend/main.py)</label>
+          <input type="url" id="fastapiUrlInput" placeholder="https://your-api.onrender.com or http://localhost:8000" />
+        </div>
+      </div>
+      <div style="display:flex;gap:10px;margin-top:12px;flex-wrap:wrap;">
+        <button type="button" class="btn btn-primary btn-sm" id="saveConfigBtn">Apply Settings</button>
+        <button type="button" class="btn btn-sm" id="clearConfigBtn">Use Built-In Instant Mode</button>
+      </div>
+    </section>
+
+    <div class="error-banner" id="errorBanner"></div>
+
+    <!-- Live LangGraph StateGraph Visualizer -->
+    <section class="graph-card">
+      <div class="graph-header">
+        <span class="graph-title">LangGraph Execution Pipeline</span>
+        <span id="pipelineStatus" style="font-size:0.82rem;color:var(--muted);font-family:'JetBrains Mono',monospace;">Ready · Waiting for input</span>
+      </div>
+      <div class="graph-nodes">
+        <div class="node-box" id="node-resume">
+          <div class="node-tag">NODE 1</div>
+          <div class="node-name">resume_analyzer</div>
+          <div class="node-desc">Extracts top skills &amp; high-impact projects</div>
+        </div>
+        <div class="node-box" id="node-matcher">
+          <div class="node-tag">NODE 2</div>
+          <div class="node-name">job_matcher</div>
+          <div class="node-desc">Computes 0–100 fit score &amp; gap analysis</div>
+        </div>
+        <div class="node-box" id="node-router">
+          <div class="node-tag">CONDITIONAL EDGE</div>
+          <div class="node-name">route_after_match</div>
+          <div class="node-desc">Branches on score &ge; 60 vs &lt; 60</div>
+        </div>
+        <div class="node-box" id="node-cover">
+          <div class="node-tag">NODE 3A (SCORE &ge; 60)</div>
+          <div class="node-name">cover_letter_writer</div>
+          <div class="node-desc">Drafts tailored 150–200 word cover letter</div>
+        </div>
+        <div class="node-box" id="node-gap">
+          <div class="node-tag">NODE 3B (SCORE &lt; 60)</div>
+          <div class="node-name">skill_gap_advisor</div>
+          <div class="node-desc">3 actionable skill &amp; project upgrades</div>
+        </div>
+      </div>
+    </section>
+
+    <!-- Quick Sample Scenarios + Run CTA -->
+    <section class="samples-bar">
+      <div class="samples-left">
+        <span style="font-size:0.82rem;color:var(--muted);font-weight:600;">Try 1-Click Demo:</span>
+        <button type="button" class="btn btn-sm" id="sampleStrongBtn">✨ Strong Match (&ge;60 → Cover Letter)</button>
+        <button type="button" class="btn btn-sm" id="sampleGapBtn">🛠 Skill-Gap Route (&lt;60 → Advisor)</button>
+      </div>
+      <button type="button" class="btn btn-primary" id="runBtn">▶ Run Multi-Agent Pipeline</button>
+    </section>
+
+    <!-- Inputs -->
+    <section class="workspace">
+      <div class="card">
+        <div class="card-head">
+          <div class="card-title">📄 1. Candidate Resume (PDF or Text)</div>
+          <span id="pdfStatus" style="font-size:0.78rem;color:var(--muted);font-family:'JetBrains Mono',monospace;">PDF &amp; Text supported</span>
+        </div>
+        <div class="dropzone" id="pdfDropzone">
+          <strong style="font-size:0.9rem;">Drop your Resume PDF here or click to upload</strong>
+          <div class="dropzone-sub">Parsed locally in your browser with PDF.js — your resume stays private</div>
+          <input type="file" id="pdfInput" accept=".pdf,application/pdf" hidden />
+        </div>
+        <label class="field-label" for="resumeInput">Resume Text (auto-filled from PDF or paste directly)</label>
+        <textarea id="resumeInput" rows="10" placeholder="Paste your resume text here or upload a PDF above..."></textarea>
+      </div>
+
+      <div class="card">
+        <div class="card-head">
+          <div class="card-title">💼 2. Target Job Description</div>
+          <button type="button" class="btn btn-sm" id="clearInputsBtn">Clear</button>
+        </div>
+        <label class="field-label" for="jdInput">Full Job Description (multi-paragraph supported)</label>
+        <textarea id="jdInput" rows="15" placeholder="Paste the target job posting, required skills, and responsibilities..."></textarea>
+      </div>
+    </section>
+
+    <!-- Results -->
+    <section class="results-grid" id="resultsSection">
+      <div class="card score-box">
+        <div class="score-ring" id="scoreRing" style="--score:0;--ring-color:var(--accent);">
+          <div class="score-val" id="scoreVal">--</div>
+        </div>
+        <div style="font-size:0.8rem;text-transform:uppercase;letter-spacing:0.06em;color:var(--muted);">Job Fit Score (0–100)</div>
+        <div id="routeBadge" class="route-badge route-cover" style="display:none;"></div>
+        <div id="engineUsedLabel" style="font-size:0.75rem;color:var(--muted);margin-top:10px;font-family:'JetBrains Mono',monospace;"></div>
+      </div>
+
+      <div class="card">
+        <div class="card-head">
+          <div class="output-tabs">
+            <button type="button" class="tab-btn active" data-tab="final">Final Agent Output</button>
+            <button type="button" class="tab-btn" data-tab="analysis">Match &amp; Gap Analysis</button>
+            <button type="button" class="tab-btn" data-tab="summary">Resume Summary</button>
+          </div>
+          <div style="display:flex;gap:8px;">
+            <button type="button" class="btn btn-sm" id="copyBtn">📋 Copy</button>
+            <button type="button" class="btn btn-sm" id="downloadBtn">⬇ Download .md</button>
+          </div>
+        </div>
+
+        <div class="output-body" id="outputBody">Run the multi-agent pipeline (or click a 1-click demo above) to see the Resume Summary, Match Score, Conditional Route, and Final Output.</div>
+
+        <div id="skillsChipsWrap" style="display:none;margin-top:14px;">
+          <div style="font-size:0.76rem;color:var(--muted);font-weight:600;text-transform:uppercase;letter-spacing:0.05em;">Detected Skill Signals</div>
+          <div class="chips" id="skillsChips"></div>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <footer>
+    <div class="container">
+      <div><strong>AI Career Copilot</strong> — Built by <strong>Ahmed Awan</strong> (UET Lahore · BBIT Artificial Intelligence)</div>
+      <div class="footer-links">
+        <a href="https://github.com/AhmedAI-Engineer/AI-Career-Copilot-multi-agent-system" target="_blank" rel="noopener">GitHub Repository</a>
+        <a href="https://github.com/AhmedAI-Engineer" target="_blank" rel="noopener">GitHub Profile</a>
+        <a href="https://www.linkedin.com/in/ahmedawan08" target="_blank" rel="noopener">LinkedIn</a>
+      </div>
+    </div>
+  </footer>
+
+  <script>
+    (function () {
+      var SAMPLE_RESUME = [
+        'Ahmed Awan — AI/ML Engineer | Computer Vision & Agentic AI Systems',
+        'Education: BBIT (Major in Artificial Intelligence), UET Lahore (2022–2026)',
+        'Experience: AI/ML Engineer Intern at KICS UET Lahore; AI & ML Engineer at United International Software House.',
+        'Technical Skills: Python, LangGraph, LangChain, Multi-Agent Systems, Groq (Llama 3.3 70B), Google Gemini API, FastAPI, Streamlit, TensorFlow, Keras, PyTorch, OpenCV, MediaPipe, YOLOv8, DeepFace, Scikit-learn, Pandas, NumPy, React, Docker, Git.',
+        'Projects:',
+        '1. Deaf Connect AI (UET Lahore FYP, Grade A): Bidirectional sign-language-to-speech & speech-to-text system using MediaPipe 126-D landmarks, 5-layer Keras DNN, FastAPI, and Streamlit.',
+        '2. NeuroScan AI: Full-stack brain tumor MRI classifier with MobileNetV2 (82.1% accuracy, 0.82 macro F1), FastAPI, and React + TensorFlow.js.',
+        '3. AI Plant Disease Doctor: YOLOv8 leaf disease detector (89.5% precision, 77.4% mAP@50) with Gemini 2.0 Flash advisory chatbot.'
+      ].join('\n');
+
+      var SAMPLE_JD_STRONG = [
+        'Role: Junior AI / Agentic Systems Engineer',
+        'We are looking for an AI/ML Engineer to build stateful LLM workflows, computer vision pipelines, and production Python APIs.',
+        'Required Skills:',
+        '- Strong Python engineering with FastAPI and Streamlit for rapid deployment',
+        '- Experience with LangGraph, LangChain, or multi-agent orchestration using Groq / Llama 3.3 or Gemini APIs',
+        '- Background in Deep Learning and Computer Vision (TensorFlow, Keras, PyTorch, OpenCV, YOLO, or MediaPipe)',
+        '- Familiarity with Docker, Git, and deploying end-to-end AI web applications.'
+      ].join('\n');
+
+      var SAMPLE_JD_GAP = [
+        'Role: Senior Staff Platform Infrastructure Engineer (Kubernetes & Rust)',
+        'We are seeking a Principal Systems Engineer to architect bare-metal Kubernetes clusters and ultra-low-latency storage engines.',
+        'Required Skills:',
+        '- 6+ years production systems programming in Rust, Go, and C++20',
+        '- Deep expertise in Kubernetes operators, eBPF networking, Cilium, Terraform, and AWS EKS multi-region failover',
+        '- Experience with Apache Kafka, Cassandra, Prometheus, Grafana, and Helm chart governance',
+        '- Strong Linux kernel tuning and distributed consensus (Raft/Paxos) background.'
+      ].join('\n');
+
+      var SKILL_CATALOG = [
+        'python', 'langgraph', 'langchain', 'groq', 'llama', 'gemini', 'fastapi', 'streamlit',
+        'tensorflow', 'keras', 'pytorch', 'opencv', 'mediapipe', 'yolo', 'yolov8', 'deepface',
+        'scikit-learn', 'pandas', 'numpy', 'react', 'docker', 'git', 'sql', 'mysql',
+        'rust', 'golang', 'c++', 'kubernetes', 'terraform', 'aws', 'ebpf', 'kafka',
+        'cassandra', 'prometheus', 'grafana', 'helm', 'linux', 'llm', 'multi-agent', 'computer vision'
+      ];
+
+      var resumeInput = document.getElementById('resumeInput');
+      var jdInput = document.getElementById('jdInput');
+      var pdfDropzone = document.getElementById('pdfDropzone');
+      var pdfInput = document.getElementById('pdfInput');
+      var pdfStatus = document.getElementById('pdfStatus');
+      var runBtn = document.getElementById('runBtn');
+      var errorBanner = document.getElementById('errorBanner');
+      var pipelineStatus = document.getElementById('pipelineStatus');
+      var scoreRing = document.getElementById('scoreRing');
+      var scoreVal = document.getElementById('scoreVal');
+      var routeBadge = document.getElementById('routeBadge');
+      var engineUsedLabel = document.getElementById('engineUsedLabel');
+      var outputBody = document.getElementById('outputBody');
+      var skillsChipsWrap = document.getElementById('skillsChipsWrap');
+      var skillsChips = document.getElementById('skillsChips');
+
+      var configDrawer = document.getElementById('configDrawer');
+      var groqKeyInput = document.getElementById('groqKeyInput');
+      var fastapiUrlInput = document.getElementById('fastapiUrlInput');
+      var modePill = document.getElementById('modePill');
+      var modeText = document.getElementById('modeText');
+
+      var currentState = {
+        resume_summary: '',
+        match_score: null,
+        match_analysis: '',
+        route: '',
+        final_output: '',
+        matched: [],
+        missing: []
+      };
+      var activeTab = 'final';
+      var uploadedPdfFile = null;
+
+      function getConfig() {
+        var groqKey = '';
+        var apiUrl = '';
+        try {
+          groqKey = (sessionStorage.getItem('copilot_groq_key') || '').trim();
+          apiUrl = (localStorage.getItem('copilot_api_url') || '').trim().replace(new RegExp('/+$'), '');
+        } catch (e) {}
+        return { groqKey: groqKey, apiUrl: apiUrl };
+      }
+
+      function refreshModeBadge() {
+        var cfg = getConfig();
+        groqKeyInput.value = cfg.groqKey;
+        fastapiUrlInput.value = cfg.apiUrl;
+        if (cfg.apiUrl) {
+          modeText.textContent = 'FastAPI Backend Mode (' + cfg.apiUrl + ')';
+        } else if (cfg.groqKey) {
+          modeText.textContent = 'Live Groq Llama 3.3 70B Mode';
+        } else {
+          modeText.textContent = 'Instant Multi-Agent Engine Ready';
+        }
+      }
+
+      document.getElementById('toggleConfigBtn').addEventListener('click', function () {
+        configDrawer.classList.toggle('open');
+      });
+      document.getElementById('saveConfigBtn').addEventListener('click', function () {
+        try {
+          sessionStorage.setItem('copilot_groq_key', groqKeyInput.value.trim());
+          localStorage.setItem('copilot_api_url', fastapiUrlInput.value.trim().replace(new RegExp('/+$'), ''));
+        } catch (e) {}
+        refreshModeBadge();
+        configDrawer.classList.remove('open');
+      });
+      document.getElementById('clearConfigBtn').addEventListener('click', function () {
+        try {
+          sessionStorage.removeItem('copilot_groq_key');
+          localStorage.removeItem('copilot_api_url');
+        } catch (e) {}
+        refreshModeBadge();
+        configDrawer.classList.remove('open');
+      });
+
+      function showError(msg) {
+        if (!msg) {
+          errorBanner.classList.remove('show');
+          errorBanner.textContent = '';
+          return;
+        }
+        errorBanner.textContent = msg;
+        errorBanner.classList.add('show');
+      }
+
+      function resetGraphNodes() {
+        ['node-resume', 'node-matcher', 'node-router', 'node-cover', 'node-gap'].forEach(function (id) {
+          var el = document.getElementById(id);
+          el.classList.remove('active', 'done', 'skipped');
+        });
+      }
+
+      function setNodeState(id, state) {
+        var el = document.getElementById(id);
+        el.classList.remove('active', 'done', 'skipped');
+        if (state) el.classList.add(state);
+      }
+
+      function renderActiveTab() {
+        if (!currentState.final_output && !currentState.match_analysis && !currentState.resume_summary) {
+          return;
+        }
+        if (activeTab === 'final') outputBody.textContent = currentState.final_output;
+        else if (activeTab === 'analysis') outputBody.textContent = currentState.match_analysis;
+        else outputBody.textContent = currentState.resume_summary;
+      }
+
+      document.querySelectorAll('.tab-btn').forEach(function (btn) {
+        btn.addEventListener('click', function () {
+          document.querySelectorAll('.tab-btn').forEach(function (b) { b.classList.remove('active'); });
+          btn.classList.add('active');
+          activeTab = btn.getAttribute('data-tab');
+          renderActiveTab();
+        });
+      });
+
+      // PDF Parsing in Browser
+      async function handlePdfFile(file) {
+        if (!file) return;
+        if (!file.name.toLowerCase().endsWith('.pdf') && file.type !== 'application/pdf') {
+          showError('Please upload a valid .pdf file.');
+          return;
+        }
+        showError('');
+        uploadedPdfFile = file;
+        pdfStatus.textContent = 'Parsing ' + file.name + '...';
+        try {
+          if (!window.pdfjsLib) {
+            throw new Error('PDF.js library is still loading. Please try again in a moment or paste text directly.');
+          }
+          window.pdfjsLib.GlobalWorkerOptions.workerSrc =
+            'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js';
+          var buf = await file.arrayBuffer();
+          var pdf = await window.pdfjsLib.getDocument({ data: buf }).promise;
+          var pages = [];
+          for (var i = 1; i <= pdf.numPages; i++) {
+            var page = await pdf.getPage(i);
+            var content = await page.getTextContent();
+            var line = content.items.map(function (it) { return it.str; }).join(' ');
+            pages.push(line);
+          }
+          var extracted = pages.join('\n').trim();
+          if (!extracted) throw new Error('No extractable text found in this PDF.');
+          resumeInput.value = extracted;
+          pdfStatus.textContent = 'Loaded ' + file.name + ' (' + pdf.numPages + ' page' + (pdf.numPages > 1 ? 's' : '') + ')';
+        } catch (err) {
+          pdfStatus.textContent = 'PDF parse failed';
+          showError(err.message || 'Could not extract text from PDF.');
+        }
+      }
+
+      pdfDropzone.addEventListener('click', function () { pdfInput.click(); });
+      pdfInput.addEventListener('change', function (e) { handlePdfFile(e.target.files[0]); });
+      pdfDropzone.addEventListener('dragover', function (e) { e.preventDefault(); pdfDropzone.classList.add('drag'); });
+      pdfDropzone.addEventListener('dragleave', function () { pdfDropzone.classList.remove('drag'); });
+      pdfDropzone.addEventListener('drop', function (e) {
+        e.preventDefault();
+        pdfDropzone.classList.remove('drag');
+        handlePdfFile(e.dataTransfer.files[0]);
+      });
+
+      function extractSkills(text) {
+        var lower = ' ' + (text || '').toLowerCase() + ' ';
+        return SKILL_CATALOG.filter(function (sk) {
+          return lower.indexOf(sk) !== -1;
+        });
+      }
+
+      function sleep(ms) { return new Promise(function (r) { setTimeout(r, ms); }); }
+
+      async function callGroq(apiKey, prompt) {
+        var res = await fetch('https://api.groq.com/openai/v1/chat/completions', {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            'Authorization': 'Bearer ' + apiKey
+          },
+          body: JSON.stringify({
+            model: 'llama-3.3-70b-versatile',
+            temperature: 0.3,
+            messages: [{ role: 'user', content: prompt }]
+          })
+        });
+        if (!res.ok) {
+          var errData = await res.json().catch(function () { return {}; });
+          throw new Error((errData.error && errData.error.message) || ('Groq API HTTP ' + res.status));
+        }
+        var data = await res.json();
+        return (data.choices && data.choices[0] && data.choices[0].message && data.choices[0].message.content) || '';
+      }
+
+      async function runInstantEngine(resumeText, jdText) {
+        pipelineStatus.textContent = '[1/3] resume_analyzer extracting skills & projects...';
+        setNodeState('node-resume', 'active');
+        await sleep(320);
+
+        var resumeSkills = extractSkills(resumeText);
+        var jdSkills = extractSkills(jdText);
+        var lines = resumeText.split('\n').map(function (l) { return l.trim(); }).filter(Boolean);
+        var projectLines = lines.filter(function (l) {
+          return /^[0-9]+[.)]|^-|^•|project|built|trained|deployed/i.test(l);
+        }).slice(0, 3);
+
+        var summary = [
+          'Top Technical Skills:',
+          resumeSkills.length ? '- ' + resumeSkills.slice(0, 8).join(', ') : '- Core software & analytical skills extracted from resume text',
+          '',
+          'Key Projects & Experience Highlights:',
+          projectLines.length ? projectLines.map(function (p) { return '- ' + p; }).join('\n') : '- ' + lines.slice(0, 3).join('\n- ')
+        ].join('\n');
+
+        setNodeState('node-resume', 'done');
+        pipelineStatus.textContent = '[2/3] job_matcher scoring resume fit (0–100)...';
+        setNodeState('node-matcher', 'active');
+        await sleep(360);
+
+        var matched = jdSkills.filter(function (s) { return resumeSkills.indexOf(s) !== -1; });
+        var missing = jdSkills.filter(function (s) { return resumeSkills.indexOf(s) === -1; });
+
+        var score;
+        if (jdSkills.length > 0) {
+          var ratio = matched.length / jdSkills.length;
+          score = Math.round(25 + ratio * 70);
+        } else {
+          var rWords = resumeText.toLowerCase().split(' ').filter(function (w) { return w.length > 4; });
+          var jWords = jdText.toLowerCase().split(' ').filter(function (w) { return w.length > 4; });
+          var uniqueJ = Array.from(new Set(jWords));
+          var overlap = uniqueJ.filter(function (w) { return rWords.indexOf(w) !== -1; }).length;
+          score = Math.min(92, Math.max(30, Math.round(30 + (overlap / Math.max(1, uniqueJ.length)) * 120)));
+        }
+        score = Math.max(10, Math.min(96, score));
+
+        var analysis = [
+          'SCORE: ' + score + '/100',
+          '',
+          'MATCHING STRENGTHS:',
+          matched.length
+            ? 'Your resume demonstrates direct alignment on ' + matched.length + ' core requirement(s): ' + matched.join(', ') + '.'
+            : 'Your resume shows general engineering foundation, though few specialized stack keywords from the posting matched directly.',
+          '',
+          'IDENTIFIED GAPS:',
+          missing.length
+            ? 'The target role emphasizes ' + missing.slice(0, 6).join(', ') + ', which are not prominently evidenced in the current resume.'
+            : 'No major technical skill gaps detected against the core requirements listed in the job description.'
+        ].join('\n');
+
+        setNodeState('node-matcher', 'done');
+        setNodeState('node-router', 'active');
+        await sleep(280);
+        setNodeState('node-router', 'done');
+
+        var route = score >= 60 ? 'cover_letter_writer' : 'skill_gap_advisor';
+        var finalOut = '';
+        if (route === 'cover_letter_writer') {
+          pipelineStatus.textContent = '[3/3] Score ' + score + ' >= 60 → cover_letter_writer drafting...';
+          setNodeState('node-cover', 'active');
+          setNodeState('node-gap', 'skipped');
+          await sleep(360);
+          var firstLine = lines[0] || 'Candidate';
+          var topStack = (matched.length ? matched : resumeSkills).slice(0, 6).join(', ') || 'Python, AI/ML, and full-stack deployment';
+          finalOut = [
+            'Dear Hiring Team,',
+            '',
+            'I am excited to apply for this role. With hands-on experience across ' + topStack + ', I bring a track record of taking machine learning and software systems from research prototypes to reliable, user-facing deployments.',
+            '',
+            'In my recent work (' + firstLine + '), I built production-ready pipelines combining clean data preprocessing, model evaluation, and modern web APIs. ' + (projectLines[0] ? 'Specifically, ' + projectLines[0].replace(/^[0-9]+[.)]\s*/, '') + ' ' : '') + 'This aligns closely with your requirements around ' + (matched.slice(0, 4).join(', ') || 'scalable engineering delivery') + '.',
+            '',
+            (missing.length ? 'Where your stack introduces additional tools such as ' + missing.slice(0, 2).join(' and ') + ', my strong foundation in Python and containerized workflows enables me to ramp up rapidly. ' : '') + 'I would welcome the opportunity to contribute my engineering execution and problem-solving focus to your team.',
+            '',
+            'Sincerely,',
+            firstLine.split('—')[0].trim()
+          ].join('\n');
+          setNodeState('node-cover', 'done');
+        } else {
+          pipelineStatus.textContent = '[3/3] Score ' + score + ' < 60 → skill_gap_advisor advising...';
+          setNodeState('node-gap', 'active');
+          setNodeState('node-cover', 'skipped');
+          await sleep(360);
+          var g1 = missing[0] || 'Core Domain Stack';
+          var g2 = missing[1] || 'Cloud / Infrastructure Tooling';
+          var g3 = missing[2] || 'Production Observability & Testing';
+          finalOut = [
+            'Skill-Gap & Portfolio Roadmap (Target Fit < 60):',
+            '',
+            '1. Master ' + g1 + ' Fundamentals & Production Patterns',
+            '   Build a focused benchmark repository demonstrating real proficiency in ' + g1 + ' with clean tests, README benchmarks, and architecture diagrams.',
+            '',
+            '2. Ship an End-to-End Project Integrating ' + g2,
+            '   Combine your existing strengths (' + (resumeSkills.slice(0, 3).join(', ') || 'Python & ML') + ') with ' + g2 + ' in a deployable service to bridge the exact gap highlighted in the job description.',
+            '',
+            '3. Strengthen ' + g3 + ' & Quantify Resume Impact',
+            '   Add measurable latency, reliability, or throughput metrics around ' + g3 + ' to your top 2 resume bullet points before re-applying.'
+          ].join('\n');
+          setNodeState('node-gap', 'done');
+        }
+
+        return {
+          resume_summary: summary,
+          match_score: score,
+          match_analysis: analysis,
+          route: route,
+          final_output: finalOut,
+          matched: matched,
+          missing: missing,
+          engine: 'Built-In Instant Multi-Agent Engine'
+        };
+      }
+
+      async function runGroqPipeline(apiKey, resumeText, jdText) {
+        pipelineStatus.textContent = '[1/3] resume_analyzer calling Llama 3.3 70B...';
+        setNodeState('node-resume', 'active');
+        var summary = await callGroq(
+          apiKey,
+          'Read this resume and list, in plain bullet points:\n- Top 5 technical skills\n- Top 3 strongest projects with one-line impact each\n\nResume:\n' + resumeText
+        );
+        setNodeState('node-resume', 'done');
+
+        pipelineStatus.textContent = '[2/3] job_matcher scoring fit via Llama 3.3 70B...';
+        setNodeState('node-matcher', 'active');
+        var analysis = await callGroq(
+          apiKey,
+          'Compare this resume summary against the job description.\n\nResume summary:\n' + summary + '\n\nJob description:\n' + jdText + '\n\nRespond in exactly this format:\nSCORE: <a number from 0 to 100 representing how strong the match is>\nANALYSIS: <2-3 sentences on matching strengths and 2-3 sentences on gaps>'
+        );
+        var score = 50;
+        analysis.split('\n').forEach(function (line) {
+          if (line.trim().toUpperCase().indexOf('SCORE') === 0) {
+            var m = line.match(/\b(100|[1-9]?\d)\b/);
+            if (m) score = Math.max(0, Math.min(100, parseInt(m[1], 10)));
+          }
+        });
+        setNodeState('node-matcher', 'done');
+        setNodeState('node-router', 'done');
+
+        var route = score >= 60 ? 'cover_letter_writer' : 'skill_gap_advisor';
+        var finalOut = '';
+        if (route === 'cover_letter_writer') {
+          pipelineStatus.textContent = '[3/3] Score ' + score + ' >= 60 → cover_letter_writer...';
+          setNodeState('node-cover', 'active');
+          setNodeState('node-gap', 'skipped');
+          finalOut = await callGroq(
+            apiKey,
+            'Write a short, confident cover letter (150-200 words) for this job, based on the resume summary. Highlight the strongest matching points.\n\nResume summary:\n' + summary + '\n\nJob description:\n' + jdText
+          );
+          setNodeState('node-cover', 'done');
+        } else {
+          pipelineStatus.textContent = '[3/3] Score ' + score + ' < 60 → skill_gap_advisor...';
+          setNodeState('node-gap', 'active');
+          setNodeState('node-cover', 'skipped');
+          finalOut = await callGroq(
+            apiKey,
+            'Based on this gap analysis, give 3 specific, actionable recommendations: what skills to learn or what project to build to become a strong match for this job.\n\nGap analysis:\n' + analysis
+          );
+          setNodeState('node-gap', 'done');
+        }
+
+        var rSkills = extractSkills(resumeText);
+        var jSkills = extractSkills(jdText);
+        return {
+          resume_summary: summary,
+          match_score: score,
+          match_analysis: analysis,
+          route: route,
+          final_output: finalOut,
+          matched: jSkills.filter(function (s) { return rSkills.indexOf(s) !== -1; }),
+          missing: jSkills.filter(function (s) { return rSkills.indexOf(s) === -1; }),
+          engine: 'Groq Llama 3.3 70B (Live API)'
+        };
+      }
+
+      async function runFastApiPipeline(apiUrl, resumeText, jdText) {
+        pipelineStatus.textContent = 'Running Python LangGraph backend at ' + apiUrl + '...';
+        setNodeState('node-resume', 'active');
+        setNodeState('node-matcher', 'active');
+        var fd = new FormData();
+        fd.append('job_description', jdText);
+        if (uploadedPdfFile) fd.append('resume_file', uploadedPdfFile);
+        else fd.append('resume_text', resumeText);
+        var cfg = getConfig();
+        if (cfg.groqKey) fd.append('groq_api_key', cfg.groqKey);
+
+        var res = await fetch(apiUrl + '/analyze', { method: 'POST', body: fd });
+        var data = await res.json();
+        if (!res.ok) throw new Error(data.detail || ('FastAPI HTTP ' + res.status));
+        setNodeState('node-resume', 'done');
+        setNodeState('node-matcher', 'done');
+        setNodeState('node-router', 'done');
+        if (data.route === 'cover_letter_writer') {
+          setNodeState('node-cover', 'done');
+          setNodeState('node-gap', 'skipped');
+        } else {
+          setNodeState('node-gap', 'done');
+          setNodeState('node-cover', 'skipped');
+        }
+        var rSkills = extractSkills(resumeText);
+        var jSkills = extractSkills(jdText);
+        return {
+          resume_summary: data.resume_summary,
+          match_score: data.match_score,
+          match_analysis: data.match_analysis,
+          route: data.route,
+          final_output: data.final_output,
+          matched: jSkills.filter(function (s) { return rSkills.indexOf(s) !== -1; }),
+          missing: jSkills.filter(function (s) { return rSkills.indexOf(s) === -1; }),
+          engine: 'FastAPI LangGraph Backend'
+        };
+      }
+
+      function renderResults(res) {
+        currentState = res;
+        scoreVal.textContent = res.match_score;
+        var ringColor = res.match_score >= 60 ? '#10b981' : '#f59e0b';
+        scoreRing.style.setProperty('--score', String(res.match_score));
+        scoreRing.style.setProperty('--ring-color', ringColor);
+        routeBadge.style.display = 'inline-flex';
+        if (res.route === 'cover_letter_writer') {
+          routeBadge.className = 'route-badge route-cover';
+          routeBadge.textContent = '✓ Route: Cover Letter Writer (≥ 60)';
+        } else {
+          routeBadge.className = 'route-badge route-gap';
+          routeBadge.textContent = '⚡ Route: Skill-Gap Advisor (< 60)';
+        }
+        engineUsedLabel.textContent = res.engine;
+        pipelineStatus.textContent = 'Completed · Routed to ' + res.route;
+
+        skillsChips.innerHTML = '';
+        if (res.matched.length || res.missing.length) {
+          skillsChipsWrap.style.display = 'block';
+          res.matched.forEach(function (s) {
+            var span = document.createElement('span');
+            span.className = 'chip match';
+            span.textContent = '✓ ' + s;
+            skillsChips.appendChild(span);
+          });
+          res.missing.forEach(function (s) {
+            var span = document.createElement('span');
+            span.className = 'chip miss';
+            span.textContent = '+ gap: ' + s;
+            skillsChips.appendChild(span);
+          });
+        } else {
+          skillsChipsWrap.style.display = 'none';
+        }
+        renderActiveTab();
+      }
+
+      async function executePipeline() {
+        var rText = resumeInput.value.trim();
+        var jText = jdInput.value.trim();
+        if (!rText) { showError('Please upload a Resume PDF or paste resume text.'); return; }
+        if (!jText) { showError('Please paste a target Job Description.'); return; }
+
+        showError('');
+        resetGraphNodes();
+        runBtn.disabled = true;
+        runBtn.textContent = 'Running Agents...';
+
+        try {
+          var cfg = getConfig();
+          var out;
+          if (cfg.apiUrl) {
+            out = await runFastApiPipeline(cfg.apiUrl, rText, jText);
+          } else if (cfg.groqKey) {
+            out = await runGroqPipeline(cfg.groqKey, rText, jText);
+          } else {
+            out = await runInstantEngine(rText, jText);
+          }
+          renderResults(out);
+        } catch (err) {
+          showError(err.message || 'Pipeline execution failed.');
+          pipelineStatus.textContent = 'Error during execution';
+        } finally {
+          runBtn.disabled = false;
+          runBtn.textContent = '▶ Run Multi-Agent Pipeline';
+        }
+      }
+
+      runBtn.addEventListener('click', executePipeline);
+      document.getElementById('sampleStrongBtn').addEventListener('click', function () {
+        uploadedPdfFile = null;
+        resumeInput.value = SAMPLE_RESUME;
+        jdInput.value = SAMPLE_JD_STRONG;
+        pdfStatus.textContent = 'Loaded Sample AI/ML Resume';
+        executePipeline();
+      });
+      document.getElementById('sampleGapBtn').addEventListener('click', function () {
+        uploadedPdfFile = null;
+        resumeInput.value = SAMPLE_RESUME;
+        jdInput.value = SAMPLE_JD_GAP;
+        pdfStatus.textContent = 'Loaded Sample AI/ML Resume';
+        executePipeline();
+      });
+      document.getElementById('clearInputsBtn').addEventListener('click', function () {
+        uploadedPdfFile = null;
+        resumeInput.value = '';
+        jdInput.value = '';
+        pdfStatus.textContent = 'PDF & Text supported';
+        showError('');
+      });
+
+      document.getElementById('copyBtn').addEventListener('click', function () {
+        var txt = outputBody.textContent || '';
+        if (!txt) return;
+        navigator.clipboard.writeText(txt).then(function () {
+          var b = document.getElementById('copyBtn');
+          b.textContent = '✓ Copied';
+          setTimeout(function () { b.textContent = '📋 Copy'; }, 1500);
+        });
+      });
+
+      document.getElementById('downloadBtn').addEventListener('click', function () {
+        if (currentState.match_score === null) return;
+        var md = [
+          '# AI Career Copilot Report',
+          '',
+          '- **Fit Score:** ' + currentState.match_score + '/100',
+          '- **Selected Route:** `' + currentState.route + '`',
+          '',
+          '## Final Output',
+          currentState.final_output,
+          '',
+          '## Match & Gap Analysis',
+          currentState.match_analysis,
+          '',
+          '## Resume Summary',
+          currentState.resume_summary
+        ].join('\n');
+        var blob = new Blob([md], { type: 'text/markdown' });
+        var url = URL.createObjectURL(blob);
+        var a = document.createElement('a');
+        a.href = url;
+        a.download = 'career-copilot-report.md';
+        a.click();
+        URL.revokeObjectURL(url);
+      });
+
+      refreshModeBadge();
+    })();
+  </script>
+</body>
+</html>
