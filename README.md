@@ -1,6 +1,8 @@
 # AI Career Copilot — Multi-Agent System
 
-A stateful **LangGraph** multi-agent pipeline that parses a candidate's PDF resume, evaluates fit against a target job description (`0–100` score), and dynamically routes execution to either a **Cover Letter Writer** or a **Skill-Gap Advisor** powered by **Groq (Llama 3.3 70B)**.
+🌐 **Live Web App:** [ahmedai-engineer.github.io/AI-Career-Copilot-multi-agent-system](https://ahmedai-engineer.github.io/AI-Career-Copilot-multi-agent-system/)
+
+A stateful **LangGraph** multi-agent pipeline that parses a candidate's PDF resume, evaluates fit against a target job description (`0–100` score), and dynamically routes execution to either a **Cover Letter Writer** or a **Skill-Gap Advisor** powered by **Groq (Llama 3.3 70B)**—complete with an interactive web app usable by anyone in-browser (no setup required) and an optional FastAPI server.
 
 ---
 
@@ -44,16 +46,35 @@ END
 
 ```text
 AI-Career-Copilot-multi-agent-system/
-├── agent.py            # LangGraph state graph, agent nodes, conditional router & CLI entrypoint
-├── requirements.txt    # Project dependencies (python-dotenv, langgraph, langchain, langchain-groq, pypdf)
-├── data/               # Resume PDF directory (includes sample CV PDF)
-├── .env.example        # Environment variable template for GROQ_API_KEY
+├── docs/
+│   └── index.html        # Interactive Web App (PDF.js parser, LangGraph visualizer, BYOK Groq + Instant Mode)
+├── backend/
+│   ├── main.py           # FastAPI server wrapping build_graph() (/health, /analyze)
+│   └── requirements.txt  # FastAPI + LangGraph server dependencies
+├── agent.py              # LangGraph state graph, agent nodes, conditional router & CLI entrypoint
+├── requirements.txt      # Core CLI dependencies (python-dotenv, langgraph, langchain, langchain-groq, pypdf)
+├── render.yaml           # Render Web Service config for FastAPI backend
+├── vercel.json           # Vercel static config for docs/index.html
+├── data/                 # Resume PDF directory (includes sample CV PDF)
+├── .env.example          # Environment variable template for GROQ_API_KEY
 └── .gitignore
 ```
 
 ---
 
-## Setup & Usage
+### Optional FastAPI Web Server (`backend/main.py`)
+
+```bash
+pip install -r backend/requirements.txt
+uvicorn backend.main:app --host 0.0.0.0 --port 8000 --reload
+```
+
+- `GET http://localhost:8000/health` → `{"status": "ok", ...}`
+- `POST http://localhost:8000/analyze` → multipart form (`job_description`, `resume_file` or `resume_text`, optional `groq_api_key`)
+
+---
+
+## Setup & Usage (CLI)
 
 1. **Clone the repository**
 ```bash
